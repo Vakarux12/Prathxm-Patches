@@ -1,14 +1,17 @@
 package app.prathxm.chess.extension.settings;
 
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -31,6 +34,7 @@ import app.prathxm.chess.extension.home.HomeLayout;
 import app.prathxm.chess.extension.home.HomeTabs;
 import app.prathxm.chess.extension.lichesspuzzle.LichessPuzzles;
 import app.prathxm.chess.extension.stockfish.Analysis;
+import app.prathxm.chess.extension.stockfish.RemoteStockfish;
 import app.prathxm.chess.extension.theme.Accent;
 
 /** Individual sub-pages rendered inside {@link MorpheSettingsActivity}. */
@@ -306,7 +310,57 @@ final class SettingsPages {
         a.restartNeeded();
     }
 
+    private static String remoteTestStatus = "Tap to verify UCI handshake";
+
     static void renderStockfish(MorpheSettingsActivity a) {
+        a.list.addView(a.header("Engine"));
+        boolean remote = RemoteStockfish.enabled();
+        a.list.addView(a.segments(new String[]{"Local (On-device)", "Remote server"}, remote ? 1 : 0, index -> {
+            boolean wantRemote = index == 1;
+            RemoteStockfish.setEnabled(wantRemote);
+            a.render();
+        }), a.cardParams());
+
+        LinearLayout remoteCard = a.card();
+        a.list.addView(remoteCard, a.cardParams(8));
+        remoteCard.addView(a.actionRow("Server address", RemoteStockfish.displayAddress(), () ->
+            promptText(a, "Remote Stockfish server", "host:port (default port " + RemoteStockfish.DEFAULT_PORT + ")",
+                RemoteStockfish.host(), false, value -> {
+                    RemoteStockfish.setHost(value);
+                    remoteTestStatus = "Tap to verify UCI handshake";
+                    a.render();
+                })));
+        remoteCard.addView(a.divider(16));
+        String tok = RemoteStockfish.token();
+        remoteCard.addView(a.actionRow("Auth token", tok.isEmpty() ? "None (optional)" : "Configured (tap to change)", () ->
+            promptText(a, "Server auth token", "Leave blank if server has no token",
+                tok, true, value -> {
+                    RemoteStockfish.setToken(value);
+                    remoteTestStatus = "Tap to verify UCI handshake";
+                    a.render();
+                })));
+        remoteCard.addView(a.divider(16));
+        remoteCard.addView(a.switchRow("Fallback to local", "Use on-device Stockfish if the remote server is unreachable.",
+            RemoteStockfish.fallbackToLocal(), RemoteStockfish::setFallbackToLocal));
+        remoteCard.addView(a.divider(16));
+        remoteCard.addView(a.actionRow("Test connection", remoteTestStatus, () -> testRemoteServer(a)));
+
+        if (remote || RemoteStockfish.hasServer()) {
+            a.list.addView(a.header("Remote server threads"));
+            String[] threadLabels = new String[RemoteStockfish.THREAD_PRESETS.length];
+            int currentThreads = RemoteStockfish.threads();
+            int threadIdx = 0;
+            for (int i = 0; i < RemoteStockfish.THREAD_PRESETS.length; i++) {
+                int v = RemoteStockfish.THREAD_PRESETS[i];
+                threadLabels[i] = v == 0 ? "Auto" : String.valueOf(v);
+                if (v == currentThreads) threadIdx = i;
+            }
+            a.list.addView(a.segments(threadLabels, threadIdx,
+                idx -> RemoteStockfish.setThreads(RemoteStockfish.THREAD_PRESETS[idx])), a.cardParams());
+        }
+        a.list.addView(a.caption("Local runs Stockfish 19 offline on this phone. Remote connects over TCP UCI to "
+            + "your own Stockfish server (also adds Remote Stockfish to the Game Review chooser)."));
+
         a.list.addView(a.header("Show"));
         LinearLayout show = a.card();
         a.list.addView(show, a.cardParams());
@@ -363,12 +417,21 @@ final class SettingsPages {
         // Local Stockfish needs the engine, which comes with the Stockfish analysis patch.
         boolean stockfish = Features.stockfishPatched();
         if (stockfish) {
+            a.list.addView(a.header("Remote Stockfish"));
+            LinearLayout remoteInfo = a.card();
+            a.list.addView(remoteInfo, a.cardParams());
+            String remoteSummary = RemoteStockfish.hasServer()
+                ? RemoteStockfish.displayAddress() + " — available in Game Review chooser"
+                : "Not configured — tap to set up a remote Stockfish server";
+            remoteInfo.addView(a.actionRow("Remote Stockfish server", remoteSummary,
+                () -> a.open(Features.PAGE_STOCKFISH)));
+
             reviewDepthChoice(a);
-            a.list.addView(a.header("Local Stockfish engines"));
+            a.list.addView(a.header("Stockfish review engines"));
             a.list.addView(a.segments(new String[]{"Auto", "1", "2", "3", "4"}, GameReview.reviewEnginesSetting(),
                 GameReview::setReviewEngines), a.cardParams());
-            a.list.addView(a.caption("Stockfish 19 engines working on a review at once. More finish sooner but use "
-                + "more memory and battery; Auto runs " + GameReview.reviewEngines(a) + " on this phone. "
+            a.list.addView(a.caption("Stockfish 19 engines working on a review at once (used by both Local and Remote "
+                + "Stockfish reviews). More finish sooner; Auto runs " + GameReview.reviewEngines(a) + " locally. "
                 + "chess.com's own Game Review settings (Chess Engine, Analysis Depth) only change Review on "
                 + "chess.com; its Torch Human engine only runs on chess.com's servers."));
         }
@@ -629,6 +692,62 @@ final class SettingsPages {
         params.topMargin = a.dp(8);
         row.addView(slider, params);
         return row;
+    }
+
+    private interface TextConsumer {
+        void accept(String value);
+    }
+
+    private static void promptText(MorpheSettingsActivity a, String title, String hint, String current,
+                                   boolean secret, TextConsumer onSave) {
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(a.dp(20), a.dp(12), a.dp(20), a.dp(4));
+
+        EditText input = new EditText(a);
+        input.setHint(hint);
+        input.setText(current == null ? "" : current);
+        input.setSingleLine(true);
+        input.setTextColor(MorpheSettingsActivity.TEXT);
+        input.setHintTextColor(MorpheSettingsActivity.TEXT_SECONDARY);
+        input.setInputType(secret
+            ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
+            : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI));
+        input.setSelection(input.getText().length());
+        box.addView(input, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(title)
+            .setView(box)
+            .setPositiveButton("Save", (d, which) -> onSave.accept(input.getText().toString()))
+            .setNegativeButton("Cancel", null);
+        if (current != null && !current.isEmpty()) {
+            builder.setNeutralButton("Clear", (d, which) -> onSave.accept(""));
+        }
+        builder.show();
+    }
+
+    private static void testRemoteServer(MorpheSettingsActivity a) {
+        String host = RemoteStockfish.host();
+        if (host.isEmpty()) {
+            Toast.makeText(a, "Set a server address first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        remoteTestStatus = "Testing connection…";
+        a.render();
+        String token = RemoteStockfish.token();
+        new Thread(() -> {
+            RemoteStockfish.TestResult res = RemoteStockfish.testConnection(host, token);
+            String message = res.ok
+                ? "Connected: " + res.engineName + " (" + res.latencyMs + " ms)"
+                : "Failed: " + res.error;
+            a.runOnUiThread(() -> {
+                remoteTestStatus = message;
+                Toast.makeText(a, message, Toast.LENGTH_LONG).show();
+                a.render();
+            });
+        }, "MorpheRemoteTest").start();
     }
 
 }

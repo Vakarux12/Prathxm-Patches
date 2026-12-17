@@ -84,10 +84,22 @@ public final class Analysis {
     private static volatile Object lastPosition;
     private static WeakReference<View> wantedScreen = new WeakReference<>(null);
     private static volatile boolean searching;
-    private static boolean failed;
+    private static volatile boolean failed;
+    private static volatile long lastFailedAt;
+    private static final long RETRY_COOLDOWN_MS = 5_000;
     private static Method fenGetter;
 
     private Analysis() {}
+
+    /** Stops and resets the active engine (e.g. after switching between Local and Remote). */
+    public static void resetEngine() {
+        failed = false;
+        lastFailedAt = 0;
+        wanted = null;
+        if (searching) ENGINE.stopSearch();
+        MAIN.removeCallbacks(IDLE);
+        WORKER.execute(ENGINE::quit);
+    }
 
     /** The position's FEN getter (an obfuscated interface method); set by the patch. */
     private static String fenMethod() {
@@ -159,11 +171,21 @@ public final class Analysis {
         Context context = Utils.context();
         if (context == null) return;
         if (!ENGINE.ready()) {
-            if (failed || !ENGINE.start(context)) {
-                if (!failed) MAIN.post(() -> Utils.toast("Stockfish could not start on this phone"));
+            boolean remote = RemoteStockfish.enabled();
+            if (failed) {
+                if (!remote || System.currentTimeMillis() - lastFailedAt < RETRY_COOLDOWN_MS) return;
+                failed = false;
+            }
+            if (!ENGINE.start(context)) {
+                lastFailedAt = System.currentTimeMillis();
                 failed = true;
+                String msg = remote && !RemoteStockfish.fallbackToLocal()
+                    ? "Remote Stockfish server unreachable"
+                    : "Stockfish could not start on this phone";
+                MAIN.post(() -> Utils.toast(msg));
                 return;
             }
+            failed = false;
         }
         searching = true;
         Engine.Result result;
@@ -171,6 +193,11 @@ public final class Analysis {
             int sfElo = stockfishElo();
             ENGINE.setStrength(sfElo < SF_ELO_MAX, sfElo);
             result = ENGINE.analyse(fen, depth(), lines(), partial -> publish(fen, partial, screen, withBar));
+            // If a remote TCP session was dropped while idle, reconnect once and retry.
+            if (!result.valid() && !ENGINE.ready() && fen.equals(wanted) && ENGINE.start(context)) {
+                ENGINE.setStrength(sfElo < SF_ELO_MAX, sfElo);
+                result = ENGINE.analyse(fen, depth(), lines(), partial -> publish(fen, partial, screen, withBar));
+            }
         } finally {
             searching = false;
         }

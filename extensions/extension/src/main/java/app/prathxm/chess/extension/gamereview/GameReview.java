@@ -18,7 +18,9 @@ import java.util.Set;
 
 import app.prathxm.chess.extension.Features;
 import app.prathxm.chess.extension.Utils;
+import app.prathxm.chess.extension.stockfish.Engine;
 import app.prathxm.chess.extension.stockfish.FishnetSearch;
+import app.prathxm.chess.extension.stockfish.RemoteStockfish;
 
 /** Game Review, run locally with Stockfish instead of chess.com's quota-limited server review. */
 public final class GameReview {
@@ -42,7 +44,7 @@ public final class GameReview {
     private GameReview() {}
 
     /** Who reviews the next game, picked in the review chooser. */
-    enum Mode { CHESSCOM, STOCKFISH, LICHESS }
+    enum Mode { CHESSCOM, STOCKFISH, REMOTE_STOCKFISH, LICHESS }
 
     private static final String REVIEW_SCREEN = "com.chess.gamereview.v2.GameReviewActivity";
 
@@ -72,9 +74,15 @@ public final class GameReview {
         return usable(current);
     }
 
-    /** Local Stockfish needs the engine, which comes with Stockfish analysis; without it chess.com reviews. */
+    /** Stockfish review needs the engine, which comes with Stockfish analysis; without it chess.com reviews. */
     private static Mode usable(Mode chosen) {
-        return chosen == Mode.STOCKFISH && !Features.stockfishPatched() ? Mode.CHESSCOM : chosen;
+        if ((chosen == Mode.STOCKFISH || chosen == Mode.REMOTE_STOCKFISH) && !Features.stockfishPatched()) {
+            return Mode.CHESSCOM;
+        }
+        if (chosen == Mode.REMOTE_STOCKFISH && !RemoteStockfish.hasServer()) {
+            return Mode.STOCKFISH;
+        }
+        return chosen;
     }
 
     static void setMode(Mode chosen) {
@@ -136,7 +144,7 @@ public final class GameReview {
     public static boolean shows(Object classification) {
         if (!lichessStyle() || !(classification instanceof Enum)) return true;
         String name = ((Enum<?>) classification).name();
-        boolean phone = mode() == Mode.STOCKFISH;
+        boolean phone = mode() == Mode.STOCKFISH || mode() == Mode.REMOTE_STOCKFISH;
         return name.equals("BOOK") || name.equals("MISS")
             || name.equals("INACCURACY") || name.equals("MISTAKE") || name.equals("BLUNDER")
             || (phone && (name.equals("BEST") || name.equals("EXCELLENT") || name.equals("GOOD")));
@@ -246,8 +254,12 @@ public final class GameReview {
 
     /** The engines a review runs with now. */
     public static int reviewEngines(Context context) {
+        return reviewEngines(context, Engine.Backend.AUTO);
+    }
+
+    static int reviewEngines(Context context, Engine.Backend backend) {
         int chosen = reviewEnginesSetting();
-        return chosen > 0 ? chosen : FishnetSearch.defaultEngines(context);
+        return chosen > 0 ? chosen : FishnetSearch.defaultEngines(context, backend);
     }
 
     public static int savedReviews() {

@@ -25,6 +25,7 @@ import app.prathxm.chess.extension.board.Coordinates;
 import app.prathxm.chess.extension.board.Speech;
 import app.prathxm.chess.extension.misc.KeepScreenOn;
 import app.prathxm.chess.extension.stockfish.Analysis;
+import app.prathxm.chess.extension.stockfish.RemoteStockfish;
 import app.prathxm.chess.extension.theme.Accent;
 import app.prathxm.chess.extension.theme.Amoled;
 
@@ -124,6 +125,11 @@ public final class QuickMenuDialog {
             LinearLayout displayCard = makeSectionCard(activity, "ANALYSIS & DISPLAY", sectionBg, sectionStroke, accent, d);
             CheckBox masterCb = addStyledCheckbox(activity, displayCard, "Enable Stockfish Analysis",
                     Features.isEnabled(Features.STOCKFISH), accent, d);
+            String remoteLabel = RemoteStockfish.hasServer()
+                    ? "Use Remote Stockfish (" + RemoteStockfish.displayAddress() + ")"
+                    : "Use Remote Stockfish (configure in Settings)";
+            CheckBox remoteCb = addStyledCheckbox(activity, displayCard, remoteLabel,
+                    RemoteStockfish.enabled(), accent, d);
             CheckBox arrowsCb = addStyledCheckbox(activity, displayCard, "Show Best Move Arrows",
                     Analysis.arrows(), accent, d);
             CheckBox evalBarCb = addStyledCheckbox(activity, displayCard, "Show Evaluation Bar",
@@ -279,6 +285,13 @@ public final class QuickMenuDialog {
             saveLp.setMarginStart(Math.round(6 * d));
             saveBtn.setOnClickListener(v -> {
                 Features.setEnabled(Features.STOCKFISH, masterCb.isChecked());
+                if (remoteCb.isChecked() != RemoteStockfish.enabled()) {
+                    if (remoteCb.isChecked() && !RemoteStockfish.hasServer()) {
+                        app.prathxm.chess.extension.Utils.toast("Configure remote server in Prathxm Patches → Stockfish analysis");
+                    } else {
+                        RemoteStockfish.setEnabled(remoteCb.isChecked());
+                    }
+                }
                 Analysis.setArrows(arrowsCb.isChecked());
                 Analysis.setHideOpponentArrows(hideOppoCb.isChecked());
                 Analysis.setThreatArrow(threatArrowCb.isChecked());

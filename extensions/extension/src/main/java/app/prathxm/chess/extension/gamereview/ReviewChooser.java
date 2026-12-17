@@ -9,6 +9,7 @@ import java.lang.reflect.Modifier;
 
 import app.prathxm.chess.extension.Features;
 import app.prathxm.chess.extension.Utils;
+import app.prathxm.chess.extension.stockfish.RemoteStockfish;
 
 /**
  * Game Review asks who reviews the game: chess.com's servers, Stockfish on the phone, or
@@ -16,17 +17,27 @@ import app.prathxm.chess.extension.Utils;
  * back while the chooser is open and replayed once a reviewer is picked.
  */
 public final class ReviewChooser {
-    /** The reviewers on offer: Local Stockfish only when the app was patched with Stockfish analysis (its engine). */
+    /** The reviewers on offer: Local/Remote Stockfish only when patched with Stockfish analysis. */
     private static GameReview.Mode[] modes() {
-        return Features.stockfishPatched()
-            ? new GameReview.Mode[]{GameReview.Mode.CHESSCOM, GameReview.Mode.STOCKFISH, GameReview.Mode.LICHESS}
-            : new GameReview.Mode[]{GameReview.Mode.CHESSCOM, GameReview.Mode.LICHESS};
+        if (!Features.stockfishPatched()) {
+            return new GameReview.Mode[]{GameReview.Mode.CHESSCOM, GameReview.Mode.LICHESS};
+        }
+        if (RemoteStockfish.hasServer()) {
+            return new GameReview.Mode[]{
+                GameReview.Mode.CHESSCOM,
+                GameReview.Mode.STOCKFISH,
+                GameReview.Mode.REMOTE_STOCKFISH,
+                GameReview.Mode.LICHESS
+            };
+        }
+        return new GameReview.Mode[]{GameReview.Mode.CHESSCOM, GameReview.Mode.STOCKFISH, GameReview.Mode.LICHESS};
     }
 
     private static String title(GameReview.Mode mode) {
         switch (mode) {
             case CHESSCOM: return "Review on chess.com";
             case STOCKFISH: return "Local Stockfish";
+            case REMOTE_STOCKFISH: return "Remote Stockfish";
             default: return "Analyze with Lichess";
         }
     }

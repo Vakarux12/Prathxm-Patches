@@ -42,6 +42,12 @@ public final class FishnetSearch {
      */
     public static Engine.Result[] search(Context context, String startFen, List<String> moves, String[] fens,
                                          long nodesPerMove, int engines, Progress progress) throws Throwable {
+        return search(context, startFen, moves, fens, nodesPerMove, engines, Engine.Backend.AUTO, progress);
+    }
+
+    public static Engine.Result[] search(Context context, String startFen, List<String> moves, String[] fens,
+                                         long nodesPerMove, int engines, Engine.Backend backend,
+                                         Progress progress) throws Throwable {
         // fishnet's NodeLimit.get spreads the budget over the repeated positions too.
         long nodes = nodesPerMove * CHUNK / (CHUNK + 1);
         int last = fens.length - 1;
@@ -64,7 +70,7 @@ public final class FishnetSearch {
         Thread[] workers = new Thread[Math.max(1, Math.min(engines, chunks.size()))];
         for (int w = 0; w < workers.length; w++) {
             workers[w] = new Thread(() -> {
-                Engine engine = new Engine(THREADS, HASH_MB);
+                Engine engine = new Engine(THREADS, HASH_MB, backend);
                 running.add(engine);
                 try {
                     if (!engine.start(context)) return;
@@ -106,7 +112,11 @@ public final class FishnetSearch {
             throw stopped;
         }
         for (Engine.Result result : results) {
-            if (result == null) throw new IOException("Stockfish could not analyze the game");
+            if (result == null) {
+                throw new IOException(backend == Engine.Backend.REMOTE
+                    ? "Remote Stockfish server could not analyze the game"
+                    : "Stockfish could not analyze the game");
+            }
         }
         return results;
     }
@@ -133,6 +143,13 @@ public final class FishnetSearch {
      * Stockfish's network (about 110 MB, plus 50 MB of its own), so it depends on the phone's memory.
      */
     public static int defaultEngines(Context context) {
+        return defaultEngines(context, Engine.Backend.AUTO);
+    }
+
+    public static int defaultEngines(Context context, Engine.Backend backend) {
+        boolean remote = backend == Engine.Backend.REMOTE
+            || (backend == Engine.Backend.AUTO && RemoteStockfish.enabled() && RemoteStockfish.hasServer());
+        if (remote) return 4;
         long totalMb = 0;
         ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
         if (manager != null) {

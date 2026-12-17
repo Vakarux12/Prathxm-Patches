@@ -5,12 +5,12 @@ group = "app.prathxm.chess"
 
 patches {
     about {
-        name = "Prathxm Patches"
-        description = "Custom Morphe patches for Chess.com — Ad-free experience and local offline engine tools"
-        source = "git@github.com:PrathxmOp/Prathxm-Patches.git"
-        author = "Prathxm"
-        contact = "github.com/PrathxmOp"
-        website = "github.com/PrathxmOp/Prathxm-Patches"
+        name = "Prathxm Patches (Remote SF)"
+        description = "Fork of Prathxm Patches for Chess.com — Ad-free experience with Local & Remote Stockfish UCI server support"
+        source = "https://github.com/Vakarux12/Prathxm-Patches.git"
+        author = "PrathxmOp & Vakarux12"
+        contact = "github.com/Vakarux12"
+        website = "https://github.com/Vakarux12/Prathxm-Patches"
         license = "GPLv3"
     }
 }

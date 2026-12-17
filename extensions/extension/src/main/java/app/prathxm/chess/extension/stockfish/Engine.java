@@ -16,6 +16,9 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -75,27 +78,100 @@ public final class Engine {
         }
     }
 
+    public enum Backend { AUTO, LOCAL, REMOTE }
+
     private Process process;
+    private Socket socket;
     private PrintWriter stdin;
     private BufferedReader stdout;
     private volatile boolean ready;
+    private volatile boolean usingRemote;
     private int multiPv = -1;
     private boolean limitStrength = false;
     private int uciElo = -1;
-    /** Threads, and hash in MB; 0 sizes them for the phone. */
+    /** Threads, and hash in MB; 0 sizes them for the phone (or server defaults when remote). */
     private final int threads, hash;
+    private final Backend backend;
 
     /** Sized for the phone: half the cores and a hash from its memory. */
     public Engine() {
-        this(0, 0);
+        this(0, 0, Backend.AUTO);
     }
 
     public Engine(int threads, int hashMb) {
+        this(threads, hashMb, Backend.AUTO);
+    }
+
+    public Engine(int threads, int hashMb, Backend backend) {
         this.threads = threads;
         this.hash = hashMb;
+        this.backend = backend == null ? Backend.AUTO : backend;
+    }
+
+    public boolean usingRemote() {
+        return usingRemote;
     }
 
     public boolean start(Context context) {
+        boolean wantRemote = backend == Backend.REMOTE
+            || (backend == Backend.AUTO && RemoteStockfish.enabled());
+        if (wantRemote) {
+            if (startRemote()) return true;
+            if (!RemoteStockfish.fallbackToLocal()) return false;
+            Utils.log("Remote Stockfish unavailable; falling back to local Stockfish");
+        }
+        return startLocal(context);
+    }
+
+    private boolean startRemote() {
+        RemoteStockfish.Endpoint ep = RemoteStockfish.endpoint();
+        if (ep == null) {
+            Utils.log("Remote Stockfish host is not configured");
+            return false;
+        }
+        try {
+            Socket s = new Socket();
+            s.setTcpNoDelay(true);
+            s.connect(new InetSocketAddress(ep.host, ep.port), RemoteStockfish.CONNECT_TIMEOUT_MS);
+            s.setSoTimeout(READY_TIMEOUT_MS);
+            socket = s;
+            process = null;
+            usingRemote = true;
+            stdin = new PrintWriter(new OutputStreamWriter(s.getOutputStream()), true);
+            stdout = new BufferedReader(new InputStreamReader(s.getInputStream()), 1 << 16);
+            multiPv = -1;
+            limitStrength = false;
+            uciElo = -1;
+
+            String token = RemoteStockfish.token();
+            if (!token.isEmpty()) {
+                send("AUTH " + token);
+                String auth = stdout.readLine();
+                if (auth == null || !"AUTHOK".equals(auth.trim())) {
+                    Utils.log("Remote Stockfish auth failed: " + auth);
+                    return failed();
+                }
+            }
+
+            send("uci");
+            if (!waitFor("uciok")) return failed();
+            int remoteThreads = threads > 0 ? threads : (RemoteStockfish.threads() > 0 ? RemoteStockfish.threads() : 4);
+            int remoteHash = hash > 0 ? hash : 256;
+            send("setoption name Threads value " + remoteThreads);
+            send("setoption name Hash value " + remoteHash);
+            send("isready");
+            if (!waitFor("readyok")) return failed();
+            s.setSoTimeout(SEARCH_TIMEOUT_MS);
+            ready = true;
+            Utils.log("Connected to remote Stockfish at " + ep.host + ":" + ep.port);
+            return true;
+        } catch (IOException e) {
+            Utils.logError("Remote Stockfish did not connect (" + ep.host + ":" + ep.port + ")", e);
+            return failed();
+        }
+    }
+
+    private boolean startLocal(Context context) {
         File binary = new File(context.getApplicationInfo().nativeLibraryDir, "libstockfish.so");
         if (!binary.canExecute()) {
             Utils.log("Stockfish is not in " + binary.getParent());
@@ -105,6 +181,8 @@ public final class Engine {
             ProcessBuilder builder = new ProcessBuilder(binary.getAbsolutePath());
             builder.redirectErrorStream(true);
             process = builder.start();
+            socket = null;
+            usingRemote = false;
             stdin = new PrintWriter(new OutputStreamWriter(process.getOutputStream()), true);
             stdout = new BufferedReader(new InputStreamReader(process.getInputStream()), 1 << 16);
             multiPv = -1;
@@ -127,7 +205,16 @@ public final class Engine {
     }
 
     public boolean ready() {
-        if (!ready || process == null) return false;
+        if (!ready) return false;
+        if (usingRemote) {
+            Socket s = socket;
+            if (s == null || s.isClosed() || !s.isConnected()) {
+                ready = false;
+                return false;
+            }
+            return true;
+        }
+        if (process == null) return false;
         try {
             process.exitValue();
             ready = false;
@@ -188,7 +275,7 @@ public final class Engine {
             send("go" + (depth > 0 ? " depth " + depth : "") + (nodes > 0 ? " nodes " + nodes : ""));
             return readSearch(lines, whiteToMove, depth, progress);
         } catch (IOException e) {
-            ready = false;
+            quit();
             return empty();
         }
     }
@@ -200,13 +287,25 @@ public final class Engine {
 
     public void quit() {
         ready = false;
+        usingRemote = false;
         try {
             send("quit");
         } catch (Throwable ignored) {
             // Gone already.
         }
-        if (process != null) process.destroy();
+        Process p = process;
         process = null;
+        if (p != null) p.destroy();
+        Socket s = socket;
+        socket = null;
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
+        stdin = null;
+        stdout = null;
     }
 
     private Result readSearch(int lines, boolean whiteToMove, int targetDepth, Progress progress) throws IOException {
@@ -230,7 +329,19 @@ public final class Engine {
                 stopSent = true;
                 deadline = System.currentTimeMillis() + READY_TIMEOUT_MS;
             }
-            String line = stdout.readLine();
+            String line;
+            try {
+                line = stdout.readLine();
+            } catch (SocketTimeoutException timeout) {
+                if (stopSent) {
+                    quit();
+                    break;
+                }
+                send("stop");
+                stopSent = true;
+                deadline = System.currentTimeMillis() + READY_TIMEOUT_MS;
+                continue;
+            }
             if (line == null) {
                 ready = false;
                 break;
