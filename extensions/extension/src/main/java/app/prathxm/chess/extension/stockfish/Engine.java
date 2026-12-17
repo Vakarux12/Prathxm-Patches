@@ -9,6 +9,7 @@ package app.prathxm.chess.extension.stockfish;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.os.Looper;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -22,6 +23,8 @@ import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import app.prathxm.chess.extension.Utils;
 
@@ -80,12 +83,21 @@ public final class Engine {
 
     public enum Backend { AUTO, LOCAL, REMOTE }
 
+    private static final ExecutorService CTRL_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "MorpheStockfishCtrl");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private final Object writeLock = new Object();
     private Process process;
     private Socket socket;
-    private PrintWriter stdin;
+    private volatile PrintWriter stdin;
     private BufferedReader stdout;
     private volatile boolean ready;
     private volatile boolean usingRemote;
+    private volatile boolean inSearch;
+    private volatile int searchGen;
     private int multiPv = -1;
     private boolean limitStrength = false;
     private int uciElo = -1;
@@ -272,40 +284,75 @@ public final class Engine {
                 multiPv = lines;
             }
             send(position);
-            send("go" + (depth > 0 ? " depth " + depth : "") + (nodes > 0 ? " nodes " + nodes : ""));
-            return readSearch(lines, whiteToMove, depth, progress);
+            searchGen++;
+            inSearch = true;
+            try {
+                send("go" + (depth > 0 ? " depth " + depth : "") + (nodes > 0 ? " nodes " + nodes : ""));
+                return readSearch(lines, whiteToMove, depth, progress);
+            } finally {
+                inSearch = false;
+            }
         } catch (IOException e) {
             quit();
             return empty();
         }
     }
 
+    private static boolean isMainThread() {
+        try {
+            return Looper.myLooper() == Looper.getMainLooper();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /** Ends the running search early; its best result so far is still returned. */
     public void stopSearch() {
-        send("stop");
+        final int gen = searchGen;
+        if (usingRemote && isMainThread()) {
+            CTRL_EXECUTOR.execute(() -> {
+                if (inSearch && searchGen == gen) send("stop");
+            });
+        } else {
+            send("stop");
+        }
     }
 
     public void quit() {
+        boolean remote = usingRemote;
         ready = false;
         usingRemote = false;
-        try {
-            send("quit");
-        } catch (Throwable ignored) {
-            // Gone already.
-        }
-        Process p = process;
-        process = null;
-        if (p != null) p.destroy();
-        Socket s = socket;
-        socket = null;
-        if (s != null) {
-            try {
-                s.close();
-            } catch (IOException ignored) {
-            }
-        }
+        inSearch = false;
+        final PrintWriter w = stdin;
+        final Process p = process;
+        final Socket s = socket;
         stdin = null;
         stdout = null;
+        process = null;
+        socket = null;
+        Runnable closeAll = () -> {
+            if (w != null) {
+                synchronized (writeLock) {
+                    try {
+                        w.println("quit");
+                    } catch (Throwable ignored) {
+                        // Gone already.
+                    }
+                }
+            }
+            if (p != null) p.destroy();
+            if (s != null) {
+                try {
+                    s.close();
+                } catch (IOException ignored) {
+                }
+            }
+        };
+        if (remote && isMainThread()) {
+            CTRL_EXECUTOR.execute(closeAll);
+        } else {
+            closeAll.run();
+        }
     }
 
     private Result readSearch(int lines, boolean whiteToMove, int targetDepth, Progress progress) throws IOException {
@@ -467,7 +514,13 @@ public final class Engine {
 
     private void send(String command) {
         PrintWriter writer = stdin;
-        if (writer != null) writer.println(command);
+        if (writer == null) return;
+        synchronized (writeLock) {
+            try {
+                writer.println(command);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private boolean waitFor(String token) throws IOException {
