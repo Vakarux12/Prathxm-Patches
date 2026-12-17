@@ -1,3 +1,13 @@
+## [1.23.0](https://github.com/Vakarux12/Prathxm-Patches/compare/v1.22.0...v1.23.0) (2026-12-17)
+
+### 🐛 Bug Fixes
+
+* **Chess.com:** align MovesTally slots with 4.10.29 tricky field ([23d3e05](https://github.com/Vakarux12/Prathxm-Patches/commit/23d3e05ddae72b37f31e8722594475002f633804))
+
+### ✨ New Features
+
+* **Chess.com:** add Local/Remote Stockfish UCI server option ([c0ffd16](https://github.com/Vakarux12/Prathxm-Patches/commit/c0ffd1677943f038b874befd9acbc05538a9bdb7))
+
 ## [1.22.0](https://github.com/PrathxmOp/Prathxm-Patches/compare/v1.21.0...v1.22.0) (2026-12-05)
 
 ### 🐛 Bug Fixes
