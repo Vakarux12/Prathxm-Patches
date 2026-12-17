@@ -222,9 +222,11 @@ final class LocalAnalysisFlow {
             // Stockfish, one searched at least as hard).
             final Object progressDepth = depthEnum;
             boolean lichess = reviewer == GameReview.Mode.LICHESS;
+            boolean useWintr = !lichess && GameReview.wintrStyle();
             long savedNodes = lichess ? 0 : searchNodes;
             Context context = Utils.context();
-            String cacheReviewer = lichess ? reviewer.name() : GameReview.Mode.STOCKFISH.name();
+            String cacheReviewer = lichess ? reviewer.name()
+                : (useWintr ? "STOCKFISH_WINTR" : GameReview.Mode.STOCKFISH.name());
             String savedKey = SavedReviews.key(cacheReviewer, startingFen, playedLans);
             ReviewData data = SavedReviews.load(context, savedKey, savedNodes);
             if (data != null) {
@@ -245,7 +247,7 @@ final class LocalAnalysisFlow {
                         ? Engine.Backend.REMOTE : Engine.Backend.LOCAL;
                     try {
                         data = engineReview(startingFen, fens, playedLans, boards, historyUsable ? engineMoves : null,
-                            searchNodes, backend, progress -> {
+                            bookPlies, searchNodes, backend, useWintr, progress -> {
                                 emitter.ensureActive();
                                 emitter.emit(ipConstructor.newInstance(progress, progressDepth, sourceEnum));
                             });
@@ -327,7 +329,8 @@ final class LocalAnalysisFlow {
                 // Miss); moves of the opening Lichess names are Book and the engine's own best move
                 // is Best. Local Stockfish marks the rest Excellent or Good, as chess.com would;
                 // Lichess's review leaves them unmarked, as Lichess does.
-                String classification = ply.miss ? LichessMath.MISS : ply.judgment != null ? ply.judgment
+                String classification = ply.classification != null ? ply.classification
+                    : ply.miss ? LichessMath.MISS : ply.judgment != null ? ply.judgment
                     : i < bookPlies ? LichessMath.BOOK : ply.best ? LichessMath.BEST
                     : lichess ? LichessMath.EXCELLENT
                     : LichessMath.unjudged(ply.scoreBefore, ply.mateBefore, ply.scoreAfter, ply.mateAfter, isWhite);
@@ -368,7 +371,7 @@ final class LocalAnalysisFlow {
                     bestMove = bmConstructor.newInstance(ply.bestMove);
                 }
 
-                Object scenarios = scConstructor.newInstance(ply.judgment != null, false);
+                Object scenarios = scConstructor.newInstance(ply.judgment != null || ply.miss, false);
                 positions.add(apConstructor.newInstance(
                     color, playedMove, suggestedMove, bestMove, classification, scenarios
                 ));
@@ -411,9 +414,13 @@ final class LocalAnalysisFlow {
             Object blackReport = newReport(repConstructor, glyphsClass, glyphsConstructor.newInstance(
                 phaseGlyph(data.blackPhases[0]), phaseGlyph(data.blackPhases[1]), phaseGlyph(data.blackPhases[2])));
 
-            String summary = LichessMath.summary(opening != null ? opening.name : null,
-                data.whiteAccuracy, data.whiteAcpl, data.whiteMarks[0], data.whiteMarks[1], data.whiteMarks[2],
-                data.blackAccuracy, data.blackAcpl, data.blackMarks[0], data.blackMarks[1], data.blackMarks[2]);
+            String summary = data.wintr
+                ? WintrClassifier.summary(opening != null ? opening.name : null,
+                    data.whiteAccuracy, data.whiteAcpl, wT,
+                    data.blackAccuracy, data.blackAcpl, bT)
+                : LichessMath.summary(opening != null ? opening.name : null,
+                    data.whiteAccuracy, data.whiteAcpl, data.whiteMarks[0], data.whiteMarks[1], data.whiteMarks[2],
+                    data.blackAccuracy, data.blackAcpl, data.blackMarks[0], data.blackMarks[1], data.blackMarks[2]);
             Object reportCard = rcConstructor.newInstance(whiteReport, blackReport, summary);
 
             // Themes
@@ -504,15 +511,17 @@ final class LocalAnalysisFlow {
      * scored the Lichess way.
      */
     private static ReviewData engineReview(String startingFen, String[] fens, String[] playedLans, char[][] boards,
-                                           List<String> engineMoves, long nodesPerMove, Engine.Backend backend,
+                                           List<String> engineMoves, int bookPlies, long nodesPerMove,
+                                           Engine.Backend backend, boolean useWintr,
                                            LichessServerReview.Waiting step) throws Throwable {
         Context context = Utils.context();
         if (context == null) throw new IOException("Stockfish could not start for the review");
         int total = playedLans.length;
         Engine.Result[] results = FishnetSearch.search(context, startingFen, engineMoves, fens, nodesPerMove,
-            GameReview.reviewEngines(context, backend), backend, step::progress);
+            GameReview.reviewEngines(context, backend), backend, useWintr ? 2 : 1, step::progress);
 
         ReviewData data = new ReviewData();
+        data.wintr = useWintr;
         int[] depths = new int[total + 1];
         for (int i = 0; i <= total; i++) depths[i] = results[i].depth;
         Arrays.sort(depths);
@@ -539,6 +548,8 @@ final class LocalAnalysisFlow {
         }
         List<double[]> weighted = LichessMath.weightedMoves(winAfter, whiteStarts);
         List<double[]> white = new ArrayList<>(), black = new ArrayList<>();
+        List<Double> wintrWhiteAcc = new ArrayList<>(), wintrBlackAcc = new ArrayList<>();
+        double prevOppWpl = -1.0;
 
         data.plies = new ReviewData.Ply[total];
         for (int i = 0; i < total; i++) {
@@ -556,12 +567,35 @@ final class LocalAnalysisFlow {
             ply.depth = after.depth;
             ply.best = (after.over && after.mate != 0)
                 || (bestLan != null && (bestLan.equals(playedNorm) || bestLan.equals(played)));
-            // Lichess only judges inaccuracies, mistakes and blunders, and never the engine's own
-            // best move (fishnet's AnalysisBuilder drops the line when they match).
-            ply.judgment = ply.best ? null
-                : LichessMath.judgment(before.score, before.mate, after.score, after.mate, isWhite);
-            ply.miss = ply.judgment != null
-                && LichessMath.lostMate(before.score, before.mate, after.score, after.mate, isWhite);
+
+            if (useWintr) {
+                boolean hasSecond = before.moves.size() >= 2 && before.lineScores != null && before.lineScores.length >= 2;
+                float secondScore = hasSecond ? before.lineScores[1] : 0f;
+                String moveUci = playedNorm != null ? playedNorm : played;
+                String cls = WintrClassifier.classifyMove(
+                    fens[i], moveUci, bestLan,
+                    before.score, before.mate,
+                    hasSecond, secondScore,
+                    after.score, after.mate,
+                    i < bookPlies, prevOppWpl
+                );
+                ply.classification = cls;
+                ply.miss = WintrClassifier.MISS.equals(cls);
+                if (WintrClassifier.INACCURACY.equals(cls) || WintrClassifier.MISTAKE.equals(cls)
+                        || WintrClassifier.BLUNDER.equals(cls)) {
+                    ply.judgment = cls;
+                }
+                prevOppWpl = WintrClassifier.winPercentLoss(before.score, before.mate, after.score, after.mate, isWhite);
+                double mAcc = WintrClassifier.moveAccuracy(before.score, before.mate, after.score, after.mate, isWhite);
+                (isWhite ? wintrWhiteAcc : wintrBlackAcc).add(mAcc);
+            } else {
+                // Lichess only judges inaccuracies, mistakes and blunders, and never the engine's own
+                // best move (fishnet's AnalysisBuilder drops the line when they match).
+                ply.judgment = ply.best ? null
+                    : LichessMath.judgment(before.score, before.mate, after.score, after.mate, isWhite);
+                ply.miss = ply.judgment != null
+                    && LichessMath.lostMate(before.score, before.mate, after.score, after.mate, isWhite);
+            }
             if (bestLan != null) {
                 ply.bestMove = bestLan;
                 ply.bestLine = linePv(before.pv, bestLan);
@@ -575,8 +609,13 @@ final class LocalAnalysisFlow {
             }
             if (i < weighted.size()) (isWhite ? white : black).add(weighted.get(i));
         }
-        data.whiteAccuracy = Math.round(LichessMath.accuracy(white));
-        data.blackAccuracy = Math.round(LichessMath.accuracy(black));
+        if (useWintr) {
+            data.whiteAccuracy = WintrClassifier.meanAccuracy(wintrWhiteAcc);
+            data.blackAccuracy = WintrClassifier.meanAccuracy(wintrBlackAcc);
+        } else {
+            data.whiteAccuracy = Math.round(LichessMath.accuracy(white));
+            data.blackAccuracy = Math.round(LichessMath.accuracy(black));
+        }
         data.scorePhases(fens, winAfter);
         data.whiteAcpl = LichessMath.acpl(cpAfter, whiteStarts, true);
         data.blackAcpl = LichessMath.acpl(cpAfter, whiteStarts, false);
@@ -602,13 +641,17 @@ final class LocalAnalysisFlow {
      */
     private static int tallyIndex(String c) {
         switch (c) {
-            case LichessMath.BOOK: return 0;
-            case LichessMath.BEST: return 3;
-            case LichessMath.GOOD: return 5;
-            case LichessMath.INACCURACY: return 6;
-            case LichessMath.MISTAKE: return 7;
-            case LichessMath.BLUNDER: return 8;
-            case LichessMath.MISS: return 10;
+            case WintrClassifier.BOOK: return 0;
+            case WintrClassifier.BRILLIANT: return 1;
+            case WintrClassifier.GREAT: return 2;
+            case WintrClassifier.BEST: return 3;
+            case WintrClassifier.EXCELLENT: return 4;
+            case WintrClassifier.GOOD: return 5;
+            case WintrClassifier.INACCURACY: return 6;
+            case WintrClassifier.MISTAKE: return 7;
+            case WintrClassifier.BLUNDER: return 8;
+            case WintrClassifier.FORCED: return 9;
+            case WintrClassifier.MISS: return 10;
             default: return 4;
         }
     }

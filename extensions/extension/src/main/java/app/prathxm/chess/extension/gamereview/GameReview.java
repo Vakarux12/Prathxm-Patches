@@ -125,14 +125,35 @@ public final class GameReview {
         return fields.length >= 3 ? fields[0] + " " + fields[1] + " " + fields[2] : fen.trim();
     }
 
-    /** A review on the phone, Stockfish's or Lichess's: both are scored and judged the Lichess way. */
-    public static boolean lichessStyle() {
-        return enabled() && mode() != Mode.CHESSCOM;
+    public static final String STYLE_WINTR = "wintr";
+    public static final String STYLE_LICHESS = "lichess";
+    private static final String REVIEW_STYLE = "review_style";
+
+    public static String reviewStyle() {
+        SharedPreferences preferences = Features.preferences();
+        return preferences == null ? STYLE_WINTR : preferences.getString(REVIEW_STYLE, STYLE_WINTR);
     }
 
-    /** Whether the overview's summary rows are unfolded: always, in a Lichess-style review. */
+    public static void setReviewStyle(String style) {
+        SharedPreferences preferences = Features.preferences();
+        if (preferences != null) preferences.edit().putString(REVIEW_STYLE, style).apply();
+    }
+
+    public static boolean wintrStyle() {
+        return STYLE_WINTR.equals(reviewStyle());
+    }
+
+    /** A review styled the Lichess way (Lichess servers, or Stockfish with Lichess style selected). */
+    public static boolean lichessStyle() {
+        if (!enabled()) return false;
+        Mode m = mode();
+        if (m == Mode.LICHESS) return true;
+        return (m == Mode.STOCKFISH || m == Mode.REMOTE_STOCKFISH) && !wintrStyle();
+    }
+
+    /** Whether the overview's summary rows are unfolded: always, in a local/remote or Lichess review. */
     public static boolean tallyExpanded(boolean expanded) {
-        return expanded || lichessStyle();
+        return expanded || local();
     }
 
     /**

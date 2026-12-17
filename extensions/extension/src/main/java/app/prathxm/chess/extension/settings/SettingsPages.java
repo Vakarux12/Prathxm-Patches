@@ -426,6 +426,17 @@ final class SettingsPages {
             remoteInfo.addView(a.actionRow("Remote Stockfish server", remoteSummary,
                 () -> a.open(Features.PAGE_STOCKFISH)));
 
+            a.list.addView(a.header("Stockfish review style"));
+            boolean wintr = GameReview.wintrStyle();
+            a.list.addView(a.segments(new String[]{"Chess.com (WintrChess)", "Lichess"}, wintr ? 0 : 1, index -> {
+                GameReview.setReviewStyle(index == 0 ? GameReview.STYLE_WINTR : GameReview.STYLE_LICHESS);
+                a.render();
+            }), a.cardParams());
+            a.list.addView(a.caption(wintr
+                ? "Classifies Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder, "
+                    + "and Forced moves using WintrChess's Expected Points model and MultiPV-2 sacrifice/only-move detection."
+                : "Judges moves the Lichess way (?! inaccuracies, ? mistakes, ?? blunders) with Lichess badges."));
+
             reviewDepthChoice(a);
             a.list.addView(a.header("Stockfish review engines"));
             a.list.addView(a.segments(new String[]{"Auto", "1", "2", "3", "4"}, GameReview.reviewEnginesSetting(),
@@ -599,8 +610,8 @@ final class SettingsPages {
             if (GameReview.lichessMethod() == null) GameReview.setLichessMethod(GameReview.LICHESS_SERVERS);
             a.list.addView(headline(a, "Game reviews"));
             if (Features.stockfishPatched()) {
-                a.list.addView(lead(a, "Game Review asks who reviews each game: chess.com, Local Stockfish on this "
-                    + "phone (offline) or Lichess (online). Local Stockfish and Lichess judge moves the Lichess way."));
+                a.list.addView(lead(a, "Game Review asks who reviews each game: chess.com, Stockfish (local or remote "
+                    + "server) or Lichess (online)."));
                 reviewDepthChoice(a);
             } else {
                 a.list.addView(lead(a, "Game Review asks who reviews each game: chess.com or Lichess (online). Lichess's "

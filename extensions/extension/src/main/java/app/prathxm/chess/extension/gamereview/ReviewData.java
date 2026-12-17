@@ -16,6 +16,8 @@ final class ReviewData {
     static final class Ply {
         float scoreBefore, scoreAfter;
         int mateBefore, mateAfter;
+        /** Direct chess.com classification (e.g. "brilliant", "greatFind", "forced") when using WintrChess style, or null. */
+        String classification;
         /** Inaccuracy, mistake or blunder, as Lichess marks the move, or null. */
         String judgment;
         /** A forced mate was let go: Lichess's "Lost forced checkmate sequence", shown as a Miss. */
@@ -46,6 +48,8 @@ final class ReviewData {
     int[] whiteMarks = new int[3], blackMarks = new int[3];
     /** The review's "analysis strength", in chess.com's "depth_N" form. */
     String source;
+    /** True when classified and scored using WintrChess (Chess.com-style) rules. */
+    boolean wintr;
 
     /**
      * The phase accuracies from every position (start, then after each ply) and the white-POV
@@ -71,6 +75,7 @@ final class ReviewData {
             move.put("scoreAfter", (double) ply.scoreAfter);
             move.put("mateBefore", ply.mateBefore);
             move.put("mateAfter", ply.mateAfter);
+            move.putOpt("classification", ply.classification);
             move.putOpt("judgment", ply.judgment);
             move.put("miss", ply.miss);
             move.put("best", ply.best);
@@ -95,6 +100,7 @@ final class ReviewData {
         json.put("whiteMarks", marksJson(whiteMarks));
         json.put("blackMarks", marksJson(blackMarks));
         json.putOpt("source", source);
+        json.put("wintr", wintr);
         return json;
     }
 
@@ -109,6 +115,7 @@ final class ReviewData {
             ply.scoreAfter = (float) move.getDouble("scoreAfter");
             ply.mateBefore = move.getInt("mateBefore");
             ply.mateAfter = move.getInt("mateAfter");
+            ply.classification = move.has("classification") ? move.getString("classification") : null;
             ply.judgment = move.has("judgment") ? move.getString("judgment") : null;
             ply.miss = move.getBoolean("miss");
             ply.best = move.getBoolean("best");
@@ -131,6 +138,7 @@ final class ReviewData {
         data.whiteMarks = marks(json.getJSONArray("whiteMarks"));
         data.blackMarks = marks(json.getJSONArray("blackMarks"));
         data.source = json.has("source") ? json.getString("source") : null;
+        data.wintr = json.optBoolean("wintr", false);
         return data;
     }
 

@@ -48,6 +48,13 @@ public final class FishnetSearch {
     public static Engine.Result[] search(Context context, String startFen, List<String> moves, String[] fens,
                                          long nodesPerMove, int engines, Engine.Backend backend,
                                          Progress progress) throws Throwable {
+        return search(context, startFen, moves, fens, nodesPerMove, engines, backend, 1, progress);
+    }
+
+    public static Engine.Result[] search(Context context, String startFen, List<String> moves, String[] fens,
+                                         long nodesPerMove, int engines, Engine.Backend backend,
+                                         int multiPv, Progress progress) throws Throwable {
+        final int lines = Math.max(1, multiPv);
         // fishnet's NodeLimit.get spreads the budget over the repeated positions too.
         long nodes = nodesPerMove * CHUNK / (CHUNK + 1);
         int last = fens.length - 1;
@@ -82,7 +89,7 @@ public final class FishnetSearch {
                             Engine.Result result = finished(fens[ply]);
                             if (result == null) {
                                 result = engine.analyseGame(startFen, moves != null ? moves.subList(0, ply) : null,
-                                    fens[ply], 0, nodes, 1);
+                                    fens[ply], 0, nodes, lines);
                                 if (!result.valid()) return;
                             }
                             if (k > 0) results[ply] = result;
