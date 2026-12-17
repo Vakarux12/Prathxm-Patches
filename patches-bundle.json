@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-17T08:49:36",
-  "description": "## [1.23.0](https://github.com/Vakarux12/Prathxm-Patches/compare/v1.22.0...v1.23.0) (2026-12-17)\n\n### 🐛 Bug Fixes\n\n* **Chess.com:** align MovesTally slots with 4.10.29 tricky field ([23d3e05](https://github.com/Vakarux12/Prathxm-Patches/commit/23d3e05ddae72b37f31e8722594475002f633804))\n\n### ✨ New Features\n\n* **Chess.com:** add Local/Remote Stockfish UCI server option ([c0ffd16](https://github.com/Vakarux12/Prathxm-Patches/commit/c0ffd1677943f038b874befd9acbc05538a9bdb7))",
-  "download_url": "https://github.com/Vakarux12/Prathxm-Patches/releases/download/v1.23.0/patches-1.23.0.mpp",
+  "created_at": "2026-12-17T08:57:49",
+  "description": "## [1.24.0](https://github.com/Vakarux12/Prathxm-Patches/compare/v1.23.0...v1.24.0) (2026-12-17)\n\n### ✨ New Features\n\n* **Chess.com:** add WintrChess Game Review classification and accuracy ([c938483](https://github.com/Vakarux12/Prathxm-Patches/commit/c938483365b5906e50024ad323334bea74e1048d))",
+  "download_url": "https://github.com/Vakarux12/Prathxm-Patches/releases/download/v1.24.0/patches-1.24.0.mpp",
   "signature_download_url": "",
-  "version": "1.23.0"
+  "version": "1.24.0"
 }

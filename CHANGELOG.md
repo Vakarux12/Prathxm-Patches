@@ -1,3 +1,9 @@
+## [1.24.0](https://github.com/Vakarux12/Prathxm-Patches/compare/v1.23.0...v1.24.0) (2026-12-17)
+
+### ✨ New Features
+
+* **Chess.com:** add WintrChess Game Review classification and accuracy ([c938483](https://github.com/Vakarux12/Prathxm-Patches/commit/c938483365b5906e50024ad323334bea74e1048d))
+
 ## [1.23.0](https://github.com/Vakarux12/Prathxm-Patches/compare/v1.22.0...v1.23.0) (2026-12-17)
 
 ### 🐛 Bug Fixes
