@@ -1,3 +1,9 @@
+## [1.24.1](https://github.com/Vakarux12/Prathxm-Patches/compare/v1.24.0...v1.24.1) (2026-12-17)
+
+### 🐛 Bug Fixes
+
+* **Chess.com:** avoid NetworkOnMainThreadException on remote Stockfish stop/quit ([34aadae](https://github.com/Vakarux12/Prathxm-Patches/commit/34aadae12ef3b8b4da6af74b2e36cdfd10936979))
+
 ## [1.24.0](https://github.com/Vakarux12/Prathxm-Patches/compare/v1.23.0...v1.24.0) (2026-12-17)
 
 ### ✨ New Features
