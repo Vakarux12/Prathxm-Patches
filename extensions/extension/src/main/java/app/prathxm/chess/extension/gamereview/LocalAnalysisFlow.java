@@ -224,7 +224,8 @@ final class LocalAnalysisFlow {
             boolean lichess = reviewer == GameReview.Mode.LICHESS;
             long savedNodes = lichess ? 0 : searchNodes;
             Context context = Utils.context();
-            String savedKey = SavedReviews.key(reviewer.name(), startingFen, playedLans);
+            String cacheReviewer = lichess ? reviewer.name() : GameReview.Mode.STOCKFISH.name();
+            String savedKey = SavedReviews.key(cacheReviewer, startingFen, playedLans);
             ReviewData data = SavedReviews.load(context, savedKey, savedNodes);
             if (data != null) {
                 Log.i(TAG, "Opening the saved review");
@@ -240,11 +241,18 @@ final class LocalAnalysisFlow {
                         throw e;
                     }
                 } else {
-                    data = engineReview(startingFen, fens, playedLans, boards, historyUsable ? engineMoves : null,
-                        searchNodes, progress -> {
-                            emitter.ensureActive();
-                            emitter.emit(ipConstructor.newInstance(progress, progressDepth, sourceEnum));
-                        });
+                    Engine.Backend backend = reviewer == GameReview.Mode.REMOTE_STOCKFISH
+                        ? Engine.Backend.REMOTE : Engine.Backend.LOCAL;
+                    try {
+                        data = engineReview(startingFen, fens, playedLans, boards, historyUsable ? engineMoves : null,
+                            searchNodes, backend, progress -> {
+                                emitter.ensureActive();
+                                emitter.emit(ipConstructor.newInstance(progress, progressDepth, sourceEnum));
+                            });
+                    } catch (IOException e) {
+                        if (backend == Engine.Backend.REMOTE) Utils.toast(e.getMessage());
+                        throw e;
+                    }
                 }
                 SavedReviews.save(context, savedKey, savedNodes, data);
                 Log.i(TAG, "Review ready in " + (System.currentTimeMillis() - started) / 1000 + " s");
@@ -496,13 +504,13 @@ final class LocalAnalysisFlow {
      * scored the Lichess way.
      */
     private static ReviewData engineReview(String startingFen, String[] fens, String[] playedLans, char[][] boards,
-                                           List<String> engineMoves, long nodesPerMove,
+                                           List<String> engineMoves, long nodesPerMove, Engine.Backend backend,
                                            LichessServerReview.Waiting step) throws Throwable {
         Context context = Utils.context();
         if (context == null) throw new IOException("Stockfish could not start for the review");
         int total = playedLans.length;
         Engine.Result[] results = FishnetSearch.search(context, startingFen, engineMoves, fens, nodesPerMove,
-            GameReview.reviewEngines(context), step::progress);
+            GameReview.reviewEngines(context, backend), backend, step::progress);
 
         ReviewData data = new ReviewData();
         int[] depths = new int[total + 1];
@@ -640,10 +648,27 @@ final class LocalAnalysisFlow {
 
     static Object newMovesTally(Constructor<?> mtConstructor, int[] counts) throws Exception {
         Class<?>[] paramTypes = mtConstructor.getParameterTypes();
+        int intCount = 0;
+        for (Class<?> t : paramTypes) {
+            if (t == int.class) intCount++;
+        }
+        // Chess.com 4.10.29+ inserted "tricky" at slot 3 (between greatFind and best), shifting
+        // best..miss (indices 3..10 in our 11-slot array) up by 1 to constructor slots 4..11.
+        boolean hasTricky = intCount >= 12;
         Object[] args = new Object[paramTypes.length];
+        int intSlot = 0;
         for (int i = 0; i < paramTypes.length; i++) {
             if (paramTypes[i] == int.class) {
-                args[i] = i < counts.length ? counts[i] : 0;
+                int val;
+                if (hasTricky) {
+                    if (intSlot < 3) val = intSlot < counts.length ? counts[intSlot] : 0;
+                    else if (intSlot == 3) val = 0; // tricky
+                    else val = (intSlot - 1) < counts.length ? counts[intSlot - 1] : 0;
+                } else {
+                    val = intSlot < counts.length ? counts[intSlot] : 0;
+                }
+                args[i] = val;
+                intSlot++;
             } else {
                 args[i] = AppTypes.defaultFor(paramTypes[i]);
             }

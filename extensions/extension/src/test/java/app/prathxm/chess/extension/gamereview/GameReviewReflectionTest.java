@@ -61,6 +61,7 @@ public class GameReviewReflectionTest {
     }
 
     public static final class DummyMovesTally12 {
+        public final int book, brilliant, greatFind, tricky, best, excellent, good, inaccuracy, mistake, blunder, forced, miss;
         public final int totalCount;
 
         // R8-stripped serialization ctor (13 ints)
@@ -68,8 +69,22 @@ public class GameReviewReflectionTest {
             throw new AssertionError("Serialization constructor must not be selected");
         }
 
-        public DummyMovesTally12(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int k, int l) {
-            this.totalCount = a + b + c + d + e + f + g + h + i + j + k + l;
+        public DummyMovesTally12(int book, int brilliant, int greatFind, int tricky, int best, int excellent,
+                                 int good, int inaccuracy, int mistake, int blunder, int forced, int miss) {
+            this.book = book;
+            this.brilliant = brilliant;
+            this.greatFind = greatFind;
+            this.tricky = tricky;
+            this.best = best;
+            this.excellent = excellent;
+            this.good = good;
+            this.inaccuracy = inaccuracy;
+            this.mistake = mistake;
+            this.blunder = blunder;
+            this.forced = forced;
+            this.miss = miss;
+            this.totalCount = book + brilliant + greatFind + tricky + best + excellent
+                + good + inaccuracy + mistake + blunder + forced + miss;
         }
     }
 
@@ -104,8 +119,18 @@ public class GameReviewReflectionTest {
         Constructor<?> mtCtor = AppTypes.primaryCtor(DummyMovesTally12.class);
         assertNotNull(mtCtor);
         assertEquals(12, mtCtor.getParameterTypes().length);
-        int[] counts = {1, 0, 0, 2, 3, 1, 0, 1, 0, 0, 0};
+        // 11-slot order: book, brilliant, greatFind, best, excellent, good, inaccuracy, mistake, blunder, forced, miss
+        int[] counts = {1, 0, 0, 2, 3, 4, 5, 6, 7, 0, 8};
         DummyMovesTally12 tally = (DummyMovesTally12) LocalAnalysisFlow.newMovesTally(mtCtor, counts);
-        assertEquals(8, tally.totalCount);
+        assertEquals(1, tally.book);
+        assertEquals(0, tally.tricky);
+        assertEquals(2, tally.best);
+        assertEquals(3, tally.excellent);
+        assertEquals(4, tally.good);
+        assertEquals(5, tally.inaccuracy);
+        assertEquals(6, tally.mistake);
+        assertEquals(7, tally.blunder);
+        assertEquals(8, tally.miss);
+        assertEquals(36, tally.totalCount);
     }
 }
